@@ -27,10 +27,10 @@ jobs:
           docker run --rm street-sign-worker-cpu:${{ github.sha }} \
             python -c "from ml.model import load_model; load_model(); print('Model loaded OK')"
 
-  # Этот job сработает только если runner имеет метку 'gpu'
+  # GPU-джоб отключён: в репозитории нет доступного self-hosted раннера с меткой 'gpu'
   build-worker-gpu:
     runs-on: [self-hosted, gpu]
-    if: true
+    if: false
     steps:
       - uses: actions/checkout@v4
         with:
