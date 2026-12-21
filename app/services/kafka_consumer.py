@@ -30,29 +30,36 @@ class KafkaConsumerManager:
             group_id=self.group_id,
             value_deserializer=lambda m: json.loads(m.decode("utf-8")),
             auto_offset_reset="earliest",
-            enable_auto_commit=False
+            enable_auto_commit=False,
+            session_timeout_ms=30000,
+            heartbeat_interval_ms=3000,
+            max_poll_interval_ms=300000,
         )
         await self.consumer.start()
         logger.info("Kafka consumer started, listening to topic: %s", self.topic)
 
         try:
             async for msg in self.consumer:
-                try:
-                    task_data = msg.value
-                    task_id = task_data["task_id"]
-                    image_path = task_data["image_path"]
-                    confidence_threshold = task_data.get("confidence_threshold", 0.5)
+                task_data = msg.value
+                task_id = task_data.get("task_id")
+                image_path = task_data.get("image_path")
+                confidence_threshold = task_data.get("confidence_threshold", 0.5)
 
+                try:
                     logger.info("Processing message", extra={"task_id": task_id})
                     await self.message_handler(task_id, image_path, confidence_threshold)
+                except Exception as e:
+                    logger.error("Error processing message", extra={"error": str(e), "task_id": task_id})
 
-                    # Ручное подтверждение после успешной обработки
+                # Ручное подтверждение после обработки. При ребалансе группы
+                # commit может не пройти — это не должно ронять воркер.
+                try:
                     await self.consumer.commit()
                 except Exception as e:
-                    logger.error("Error processing message", extra={"error": str(e)})
-                    # Можно добавить политику повторов или оставить commit,
-                    # чтобы не застревать. Пока пропускаем.
-                    await self.consumer.commit()
+                    logger.warning(
+                        "Could not commit offset (rebalance?)",
+                        extra={"error": str(e), "task_id": task_id},
+                    )
         finally:
             await self.stop()
 

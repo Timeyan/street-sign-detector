@@ -1,0 +1,18 @@
+[Unit]
+Description=Street Sign Detector (Docker Compose)
+Documentation=https://github.com/Timeyan/street-sign-detector
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ project_dest }}
+ExecStart=/usr/bin/docker compose -f docker-compose.deploy.yml --env-file .env up -d --remove-orphans --scale worker={{ app_worker_replicas }}
+ExecStop=/usr/bin/docker compose -f docker-compose.deploy.yml --env-file .env down
+ExecReload=/usr/bin/docker compose -f docker-compose.deploy.yml --env-file .env up -d --remove-orphans --scale worker={{ app_worker_replicas }}
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

@@ -3,6 +3,8 @@
 Веб-приложение для обнаружения дорожных знаков на изображениях.  
 Использует YOLO-модель, FastAPI-бэкенд, Kafka и Redis.
 
+**Отчёт по развёртыванию в OpenStack:** [deploy/REPORT.md](deploy/REPORT.md)
+
 ## Команда
 
 * **ML-разработчик** — Бадашкеев Андрей
@@ -170,6 +172,36 @@ pytest
 ruff check .
 mypy .
 ```
+
+## Деплой в OpenStack (Terraform + Ansible)
+
+**Отчёт по развёртыванию:** [`deploy/REPORT.md`](deploy/REPORT.md)
+
+Инфраструктура создаётся Terraform, настройка ВМ и запуск приложения
+выполняются Ansible. Артефакты развёртывания находятся в `deploy/`:
+
+```
+deploy/
+├── deploy.sh                  # deploy/plan/apply/configure/status/logs/ssh/tunnel/destroy
+├── verify.sh                  # сквозная проверка стенда и детекции
+├── REPORT.md                  # отчёт по развёртыванию
+├── screenshots/               # скриншоты frontend, детекции, Grafana, Prometheus
+├── ansible/                   # playbook, роли, group_vars, inventory.ini.example
+└── terraform/                 # ВМ, сеть, security group, том, outputs
+```
+
+```bash
+./deploy/deploy.sh deploy       # Terraform apply + Ansible (создать ВМ и запустить приложение)
+./deploy/deploy.sh status       # состояние контейнеров и health
+./deploy/deploy.sh tunnel       # SSH-туннель: 18080/18000/13000/19090 на localhost
+./deploy/deploy.sh configure    # передеплой приложения после изменения кода
+./deploy/deploy.sh destroy      # удалить созданную ВМ и ресурсы
+./deploy/verify.sh              # сквозная проверка стенда и детекции
+```
+
+Стенд развёрнут на ВМ `street-sign-detector-vm` в OpenStack с фиксированным
+адресом `192.168.24.145` (доступ через VPN). Параметры инфраструктуры и
+результаты проверки – в [отчёте](deploy/REPORT.md).
 
 ## ПОЛЬЗОВАТЕЛЬСКОЕ ИСПОЛЬЗОВАНИЕ
 

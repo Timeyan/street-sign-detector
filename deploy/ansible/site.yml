@@ -1,0 +1,18 @@
+---
+- name: Deploy Street Sign Detector
+  hosts: street_sign_detector
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Wait for SSH and cloud-init
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+        sleep: 5
+      changed_when: false
+
+    - name: Gather facts
+      ansible.builtin.setup:
+  roles:
+    - role: common
+    - role: docker
+    - role: app

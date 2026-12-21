@@ -1,0 +1,18 @@
+# Local Terraform state / downloaded providers / secrets
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+terraform.tfvars
+*.auto.tfvars
+clouds.yaml
+openrc.sh
+.terraformrc
+
+# Generated inventory and archives
+ansible/inventory.ini
+dist/
+
+# Ansible
+*.retry
+__pycache__/

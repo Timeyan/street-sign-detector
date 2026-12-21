@@ -1,0 +1,182 @@
+---
+- name: Ensure local dist directory exists
+  ansible.builtin.file:
+    path: "{{ release_archive_local | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Build project release archive on controller
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -czf
+      - "{{ release_archive_local }}"
+      - --exclude=./deploy
+      - --exclude=deploy
+      - --exclude=./.git
+      - --exclude=.git
+      - --exclude=./.github
+      - --exclude=.github
+      - --exclude=__pycache__
+      - --exclude=*.pyc
+      - --exclude=.DS_Store
+      - --exclude=._*
+      - --exclude=./data/uploads
+      - .
+    chdir: "{{ project_src | realpath }}"
+  environment:
+    COPYFILE_DISABLE: "1"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+
+- name: Create application directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: "0755"
+  loop:
+    - "{{ project_dest }}"
+    - "{{ project_dest }}/data"
+    - "{{ project_dest }}/data/uploads"
+
+- name: Upload and extract application release
+  ansible.builtin.unarchive:
+    src: "{{ release_archive_local }}"
+    dest: "{{ project_dest }}"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    remote_src: false
+
+- name: Find macOS metadata files extracted from the archive
+  ansible.builtin.find:
+    paths: "{{ project_dest }}"
+    patterns:
+      - "._*"
+      - ".DS_Store"
+    recurse: true
+    hidden: true
+    file_type: any
+  register: macos_metadata
+
+- name: Remove macOS metadata files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ macos_metadata.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Render application environment file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ project_dest }}/.env"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: "0640"
+
+- name: Install systemd unit for the application
+  ansible.builtin.template:
+    src: street-sign-detector.service.j2
+    dest: /etc/systemd/system/street-sign-detector.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Build Docker images (first build can take 5-15 minutes)
+  ansible.builtin.command:
+    cmd: docker compose -f docker-compose.deploy.yml --env-file .env build
+    chdir: "{{ project_dest }}"
+  register: compose_build
+  changed_when: true
+  async: 3600
+  poll: 15
+
+- name: Start or recreate containers
+  ansible.builtin.command:
+    cmd: >-
+      docker compose -f docker-compose.deploy.yml --env-file .env
+      up -d --remove-orphans --scale worker={{ app_worker_replicas }}
+    chdir: "{{ project_dest }}"
+  register: compose_up
+  changed_when: true
+
+- name: Enable and start the systemd unit
+  ansible.builtin.systemd:
+    name: street-sign-detector
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Restart frontend so nginx re-resolves the API container IP
+  ansible.builtin.command:
+    cmd: docker compose -f docker-compose.deploy.yml --env-file .env restart frontend
+    chdir: "{{ project_dest }}"
+  changed_when: true
+
+- name: Wait for the API through the frontend proxy
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ app_http_port }}/health"
+    status_code: 200
+    return_content: true
+  register: health_check
+  until: health_check.status == 200
+  retries: 60
+  delay: 5
+
+- name: Give workers a moment to register in Redis
+  ansible.builtin.pause:
+    seconds: 10
+
+- name: Submit test image to the detection API
+  ansible.builtin.shell:
+    cmd: >-
+      curl -fsS
+      -F "file=@{{ project_dest }}/tests/test_data/test_image.jpg;type=image/jpeg"
+      -F "confidence_threshold=0.5"
+      http://127.0.0.1:{{ app_api_port }}/detect
+  register: detect_submit
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: detect_submit.rc == 0 and (detect_submit.stdout | default('') | trim | length > 0)
+
+- name: Parse task id from API response
+  ansible.builtin.set_fact:
+    ssd_task_id: "{{ (detect_submit.stdout | from_json).task_id }}"
+
+- name: Wait for the detection result
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ app_api_port }}/result/{{ ssd_task_id }}"
+    status_code: 200
+  register: detection_result
+  until: detection_result.json.status in ['completed', 'failed']
+  retries: 60
+  delay: 5
+
+- name: Verify the worker completed the detection
+  ansible.builtin.assert:
+    that:
+      - detection_result.json.status == 'completed'
+    fail_msg: >-
+      Detection task {{ ssd_task_id }} finished with status
+      {{ detection_result.json.status }}:
+      {{ detection_result.json.error_message | default('no error message') }}
+    success_msg: >-
+      Detection task completed; objects found:
+      {{ detection_result.json.detections | default([]) | length }}
+
+- name: Show service access information
+  ansible.builtin.debug:
+    msg:
+      - "Frontend:   http://{{ ansible_host }}{% if app_http_port | int != 80 %}:{{ app_http_port }}{% endif %}"
+      - "Swagger:    http://{{ ansible_host }}:{{ app_api_port }}/docs"
+      - "Grafana:    http://{{ ansible_host }}:{{ app_grafana_port }} (admin / {{ app_grafana_admin_password }})"
+      - "Prometheus: http://{{ ansible_host }}:{{ app_prometheus_port }}"
+      - "Detection smoke test passed (task {{ ssd_task_id }})"
