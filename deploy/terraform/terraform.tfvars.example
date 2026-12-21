@@ -1,0 +1,31 @@
+# Copy to terraform.tfvars and adjust to your OpenStack project.
+# Credentials are NOT stored here: use clouds.yaml + OS_CLIENT_CONFIG_FILE or OS_* env vars.
+
+cloud  = "openstack"
+prefix = "street-sign-detector"
+
+create_vm = true
+
+# Verified in the Polytech OpenStack project (RegionOne).
+image_name            = "ubuntu-24.04"
+flavor_name           = "m1.large"        # 4 vCPU / 8 GB RAM
+root_volume_size      = 30                # GB, boot volume created from the image
+network_name          = "student-net"     # 192.168.24.0/24
+external_network_name = "public-ext"      # floating IP pool (185.216.204.x)
+
+# Existing keypair in the OpenStack project (must match ~/.ssh/kopats-key).
+keypair_name          = "kopats-key"
+ssh_private_key_path  = "~/.ssh/kopats-key"
+instance_ssh_user     = "ubuntu"
+
+# Who can reach the app/SSH through the OpenStack security group.
+allowed_cidr = "192.168.24.0/24"
+ssh_cidr     = "192.168.24.0/24"
+
+assign_floating_ip = true
+
+# Existing-VM mode (create_vm = false):
+# create_vm         = false
+# existing_host     = "192.168.24.35"
+# existing_ssh_user = "ubuntu"
+# existing_ssh_key  = "~/.ssh/kopats-key"

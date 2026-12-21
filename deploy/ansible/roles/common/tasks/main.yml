@@ -1,0 +1,105 @@
+---
+- name: Wait until SSH is available (cloud-init may still be running)
+  ansible.builtin.wait_for_connection:
+    timeout: 600
+    sleep: 5
+  changed_when: false
+
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  register: apt_cache
+  retries: 10
+  delay: 10
+  until: apt_cache is success
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - jq
+      - python3
+      - python3-apt
+      - rsync
+      - tar
+      - ufw
+    state: present
+  register: base_packages
+  retries: 5
+  delay: 10
+  until: base_packages is success
+
+- name: Create a swap file on small VMs
+  when:
+    - manage_swap | default(true) | bool
+    - ansible_memtotal_mb | int < 4096
+  block:
+    - name: Allocate swap file
+      ansible.builtin.command:
+        cmd: "fallocate -l {{ swap_file_size_mb | default(2048) }}M /swapfile"
+        creates: /swapfile
+      register: swap_alloc
+
+    - name: Set swap file permissions
+      ansible.builtin.file:
+        path: /swapfile
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Format swap file
+      ansible.builtin.command:
+        cmd: mkswap /swapfile
+      when: swap_alloc is changed
+
+    - name: Enable swap now
+      ansible.builtin.command:
+        cmd: swapon /swapfile
+      when: swap_alloc is changed
+      failed_when: false
+
+    - name: Enable swap on boot
+      ansible.builtin.mount:
+        path: none
+        src: /swapfile
+        fstype: swap
+        opts: sw
+        state: present
+
+- name: Allow SSH through UFW before enabling it
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    from_ip: "{{ ssh_allowed_cidr | default('0.0.0.0/0') }}"
+  when: open_firewall_ports | bool
+
+- name: Allow application ports from the allowed CIDR
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    from_ip: "{{ allowed_cidr }}"
+  loop:
+    - "{{ app_http_port }}"
+    - "{{ app_api_port }}"
+    - "{{ app_grafana_port }}"
+    - "{{ app_prometheus_port }}"
+  when: open_firewall_ports | bool
+
+- name: Set UFW incoming policy and enable firewall
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming
+  when: open_firewall_ports | bool
+
+- name: Allow outbound traffic by default
+  community.general.ufw:
+    state: enabled
+    policy: allow
+    direction: outgoing
+  when: open_firewall_ports | bool

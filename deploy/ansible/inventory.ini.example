@@ -1,0 +1,9 @@
+# Generated automatically by deploy/deploy.sh from Terraform outputs:
+#   terraform output -raw ansible_inventory > inventory.ini
+#
+# Manual example:
+# [street_sign_detector]
+# ssd-vm ansible_host=192.168.24.xxx ansible_user=ubuntu ansible_ssh_private_key_file=/Users/you/.ssh/kopats-key ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'
+
+[street_sign_detector]
+ssd-vm ansible_host=192.168.24.167 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/kopats-key ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'

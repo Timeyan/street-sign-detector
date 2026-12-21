@@ -79,14 +79,33 @@ async def main():
         tasks_in_progress.inc()
         t_start = time.perf_counter()
         try:
-            detections = predict_from_file(image_path, confidence_threshold)
+            existing = await redis_client.get_result(task_id)
+            if existing and existing.get("status") == "completed":
+                logger.info("Task already completed; skipping duplicate", extra={"task_id": task_id})
+                return
+
+            # Инференс CPU-тяжёлый и синхронный: уводим его в поток, чтобы не
+            # блокировать event loop (heartbeat Kafka/Redis и обработку сообщений).
+            detections = await asyncio.to_thread(
+                predict_from_file, image_path, confidence_threshold
+            )
             elapsed = time.perf_counter() - t_start
             inference_time.observe(elapsed)
             await redis_client.set_result(task_id, detections)
             logger.info("Task completed", extra={"task_id": task_id, "detections_count": len(detections)})
         except Exception as e:
-            logger.error("Task failed", extra={"task_id": task_id, "error": str(e)})
-            await redis_client.set_error(task_id, str(e))
+            try:
+                existing = await redis_client.get_result(task_id)
+            except Exception:
+                existing = None
+            if existing and existing.get("status") == "completed":
+                logger.info(
+                    "Task already completed by another worker; ignoring error",
+                    extra={"task_id": task_id, "error": str(e)},
+                )
+            else:
+                logger.error("Task failed", extra={"task_id": task_id, "error": str(e)})
+                await redis_client.set_error(task_id, str(e))
         finally:
             tasks_in_progress.dec()
             try:
